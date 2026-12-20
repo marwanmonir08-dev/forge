@@ -389,6 +389,11 @@ canvas{width:100%;height:auto;display:block}
       <div class="tile"><div class="lbl">🎯 متبقّي لهدفك</div><div class="val" id="f-left">—</div></div>
     </div>
     <div class="note" id="mealBurn" style="margin-top:0;margin-bottom:14px" hidden></div>
+    <div class="card" style="border-right:3px solid var(--accent)">
+      <h3><span class="ic">🍱</span> نظامك الغذائي المقترح</h3>
+      <p class="sub" style="margin:0 0 12px">نظام يومي جاهز متولّد تلقائيًا حسب هدفك وسعراتك، بنظام حصص وزارة الصحة.</p>
+      <div id="mealPlan"></div>
+    </div>
     <div class="card">
       <h3><span class="ic">+</span> أضف وجبة</h3>
       <button class="btn ghost" id="scanBtn" style="margin-bottom:14px">📷 امسح باركود المنتج</button>
@@ -764,6 +769,7 @@ $('addFood').onclick=async function(){
 };
 function renderFood(){
   var d=today(),l=S.foodLog[d]||[],f=sumFood(d),t=targetKcal();
+  renderMealPlan();
   $('f-eaten').innerHTML=f.k+'<small> سعرة</small>';
   $('f-left').innerHTML=t?(Math.max(0,t-f.k)+'<small> سعرة</small>'):'—';
   var mb=$('mealBurn'),mw=S.inbody.weight||S.profile.weight;
@@ -956,6 +962,85 @@ function renderRecipes(){
   $('recipeList').innerHTML=RECIPES.map(function(r){
     return '<div class="day-ex" style="display:block"><div class="flex-between"><div class="e-nm">'+r.n+'</div><span class="kc">'+r.k+' سعرة · '+r.p+'ج بروتين</span></div><div class="sub" style="margin-top:3px">'+r.how+'</div></div>';
   }).join('');
+}
+
+/* ===== مولّد النظام الغذائي (حصص وزارة الصحة السعودية) ===== */
+var MOH_PLANS={
+ 1200:{milk:2,veg:4,fruit:2,starch:6,protein:3,fat:1},
+ 1300:{milk:2,veg:3,fruit:2,starch:7,protein:3,fat:2},
+ 1400:{milk:2,veg:4,fruit:2,starch:8,protein:3,fat:2},
+ 1500:{milk:2,veg:3,fruit:3,starch:8,protein:4,fat:2},
+ 1600:{milk:2,veg:3,fruit:3,starch:9,protein:4,fat:2},
+ 1700:{milk:2,veg:4,fruit:3,starch:9,protein:5,fat:2},
+ 1800:{milk:2,veg:3,fruit:3,starch:10,protein:5,fat:3},
+ 1900:{milk:2,veg:4,fruit:3,starch:10,protein:6,fat:3},
+ 2000:{milk:2,veg:3,fruit:3,starch:11,protein:7,fat:2},
+ 2200:{milk:2,veg:4,fruit:3,starch:11,protein:9,fat:3}
+};
+var EX_KCAL={milk:120,starch:80,protein:75,veg:25,fruit:60,fat:45};
+var EX_NAME={milk:'حليب',starch:'نشويات',protein:'بروتين',veg:'خضار',fruit:'فاكهة',fat:'دهون'};
+var EX_FOODS={
+ milk:['كوب حليب قليل الدسم','كوب لبن','كوب زبادي','علبة زبادي قليل الدسم'],
+ starch:['⅓ كوب أرز مطبوخ','½ كوب مكرونة مطبوخة','¼ رغيف عيش بلدي','شريحة توست','½ صامولي','بطاطس مسلوقة صغيرة','⅓ كوب فول أو عدس','شريحتين شابورة','¾ كوب كورن فليكس','¼ كوب شوفان جاف'],
+ protein:['30جم صدر فراخ مشوي','30جم لحم خالي الدهن','30جم سمك مشوي','بيضة مسلوقة','30جم جبنة بيضاء','¼ كوب تونة بالماء'],
+ veg:['كوب سلطة خضراء','½ كوب خضار مطبوخ','طماطم وخيار','كوب جرجير أو خس','½ كوب كوسة مطبوخة'],
+ fruit:['تفاحة','½ موزة','3 حبات تمر','كوب شمام','½ كوب عنب','برتقالة','كوب فراولة'],
+ fat:['ملعقة شاي زيت زيتون','5 حبات زيتون كبير','6 حبات لوز','10 حبات فول سوداني','ملعقة طعام زبدة فول سوداني','12 حبة فستق']
+};
+var MOH_MEALS=[
+ {k:'الفطور',w:{starch:.25,milk:.5,protein:.2,veg:.25,fat:.5,fruit:0}},
+ {k:'وجبة خفيفة',w:{starch:.1,milk:0,protein:0,veg:0,fat:0,fruit:.34}},
+ {k:'الغداء',w:{starch:.3,milk:.5,protein:.5,veg:.4,fat:.5,fruit:0}},
+ {k:'وجبة خفيفة',w:{starch:.1,milk:0,protein:0,veg:0,fat:0,fruit:.33}},
+ {k:'العشاء',w:{starch:.25,milk:0,protein:.3,veg:.35,fat:0,fruit:.33}}
+];
+function mohBand(t){var keys=Object.keys(MOH_PLANS).map(Number),best=keys[0];
+ keys.forEach(function(k){if(Math.abs(k-t)<Math.abs(best-t))best=k;});return best;}
+function mohDistribute(total,weights){
+ var floors=weights.map(function(w){return Math.floor(total*w);});
+ var used=floors.reduce(function(a,b){return a+b;},0),rem=total-used;
+ var order=weights.map(function(w,i){return {i:i,f:total*w-Math.floor(total*w)};}).sort(function(a,b){return b.f-a.f;});
+ for(var j=0;j<rem;j++)floors[order[j%order.length].i]++;
+ return floors;
+}
+function mohShuffle(arr,seed){var a=arr.slice(),s=(seed||1)>>>0;
+ for(var i=a.length-1;i>0;i--){s=(s*9301+49297)%233280;var j=Math.floor(s/233280*(i+1));var t=a[i];a[i]=a[j];a[j]=t;}
+ return a;}
+function mohPick(group,n,seed){if(n<=0)return [];var list=mohShuffle(EX_FOODS[group],seed+group.length),out=[];
+ for(var i=0;i<n;i++)out.push(list[i%list.length]);return out;}
+function genMealPlan(target){
+ var band=mohBand(target),counts=MOH_PLANS[band];
+ var groups=['starch','milk','protein','veg','fruit','fat'];
+ var seed=Math.floor(Math.random()*1e5),dist={};
+ groups.forEach(function(g){
+  var w=MOH_MEALS.map(function(m){return m.w[g]||0;});
+  var sw=w.reduce(function(a,b){return a+b;},0);
+  if(sw===0){dist[g]=MOH_MEALS.map(function(){return 0;});return;}
+  dist[g]=mohDistribute(counts[g],w.map(function(x){return x/sw;}));
+ });
+ var meals=MOH_MEALS.map(function(m,mi){
+  var items=[],mk=0;
+  groups.forEach(function(g){var n=dist[g][mi];if(n>0){
+   mohPick(g,n,seed+mi*7).forEach(function(f){items.push({g:g,t:f});});mk+=n*EX_KCAL[g];}});
+  return {name:m.k,items:items,kcal:mk};
+ });
+ var totalK=groups.reduce(function(a,g){return a+counts[g]*EX_KCAL[g];},0);
+ return {band:band,counts:counts,meals:meals,totalK:Math.round(totalK)};
+}
+function renderMealPlan(){
+ var el=$('mealPlan');if(!el)return;
+ var t=targetKcal();
+ if(!t){el.innerHTML='<div class="empty">أدخل بياناتك وهدفك في تبويب «بياناتي» عشان أولّدلك نظام غذائي مناسب لهدفك.</div>';return;}
+ if(!S._mealPlan||S._mealPlan.forTarget!==t)S._mealPlan=Object.assign(genMealPlan(t),{forTarget:t});
+ var p=S._mealPlan;
+ var head='<div class="note" style="margin-bottom:12px">نظام <b>'+p.band+' سعرة</b> (الأقرب لهدفك '+t+' سعرة/يوم) ≈ <b>'+p.totalK+' سعرة</b> موزّعة على حصص وزارة الصحة.</div>';
+ var body=p.meals.map(function(m){
+  if(!m.items.length)return '';
+  var rows=m.items.map(function(it){return '<div class="lrow"><span class="nm">'+it.t+'<small>'+EX_NAME[it.g]+'</small></span></div>';}).join('');
+  return '<div class="day-ex" style="display:block;margin-bottom:10px"><div class="flex-between"><div class="e-nm">'+m.name+'</div><span class="kc">'+m.kcal+' سعرة</span></div>'+rows+'</div>';
+ }).join('');
+ el.innerHTML=head+body+'<button class="btn ghost" id="regenPlan" style="margin-top:4px">🔄 ولّد نظام جديد</button>';
+ $('regenPlan').onclick=function(){S._mealPlan=Object.assign(genMealPlan(targetKcal()),{forTarget:targetKcal()});renderMealPlan();};
 }
 
 /* ===== نصيحة الكوتش ===== */
