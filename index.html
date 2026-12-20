@@ -225,10 +225,29 @@ canvas{width:100%;height:auto;display:block}
     <div class="tagline">BUILD • BURN • BECOME</div>
     <div class="ar-sub">اصنع نسختك الأقوى — سجّل دخولك وبياناتك معاك على أي جهاز</div>
     <div class="auth-card">
-      <div class="field"><label>البريد الإلكتروني</label><input class="inp" id="auEmail" type="email" inputmode="email" autocomplete="email" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="you@example.com"></div>
-      <div class="field"><label>كلمة السر</label><input class="inp" id="auPass" type="password" autocomplete="current-password" autocapitalize="off" autocorrect="off" placeholder="••••••••"></div>
-      <button class="btn" id="auSubmit">دخول</button>
+      <div id="loginBox">
+        <div class="field"><label>البريد الإلكتروني</label><input class="inp" id="auEmail" type="email" inputmode="email" autocomplete="email" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="you@example.com"></div>
+        <div class="field"><label>كلمة السر</label>
+          <div style="position:relative">
+            <input class="inp" id="auPass" type="password" autocomplete="current-password" autocapitalize="off" autocorrect="off" placeholder="••••••••" style="padding-left:46px">
+            <button type="button" id="auEye" title="إظهار" style="position:absolute;left:4px;top:50%;transform:translateY(-50%);background:none;border:none;color:var(--muted);font-size:18px;padding:6px 8px;cursor:pointer">👁</button>
+          </div>
+        </div>
+        <button class="btn" id="auSubmit">دخول</button>
+        <div style="text-align:center;margin-top:12px"><button type="button" id="auForgot" style="background:none;border:none;color:var(--muted);font-size:13px;cursor:pointer">نسيت كلمة السر؟</button></div>
+      </div>
+      <div id="recoverBox" hidden>
+        <p class="sub" style="margin:0 0 12px">اكتب كلمة سر جديدة لحسابك.</p>
+        <div class="field"><label>كلمة السر الجديدة</label>
+          <div style="position:relative">
+            <input class="inp" id="newPass" type="password" autocapitalize="off" autocorrect="off" placeholder="6 حروف على الأقل" style="padding-left:46px">
+            <button type="button" id="newEye" title="إظهار" style="position:absolute;left:4px;top:50%;transform:translateY(-50%);background:none;border:none;color:var(--muted);font-size:18px;padding:6px 8px;cursor:pointer">👁</button>
+          </div>
+        </div>
+        <button class="btn" id="setNewPass">تحديث كلمة السر والدخول</button>
+      </div>
       <div class="note err" id="auErr" hidden></div>
+      <div class="note" id="auMsg" hidden></div>
     </div>
     <div id="authToggle">معندكش حساب؟ <button id="auSwitch">اعمل حساب جديد</button></div>
   </div>
@@ -513,6 +532,7 @@ canvas{width:100%;height:auto;display:block}
 var SUPABASE_URL='https://xjgrjlgitfunqnsriypc.supabase.co';
 var SUPABASE_KEY='sb_publishable_Mjzq_xop_MEVPeUMtmSr2Q_KIsrJ6Rb';
 var sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+var isRecovery=((location.hash||'')+(location.search||'')).indexOf('type=recovery')>=0;
 
 var $=function(id){return document.getElementById(id)};
 function today(){var d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
@@ -1042,6 +1062,43 @@ function mapAuthErr(m){m=m||'';
   return 'حصل خطأ: '+m;}
 $('logoutBtn').onclick=async function(){await sb.auth.signOut();location.reload();};
 
+/* إظهار/إخفاء الباسورد */
+function eye(btnId,inpId){var b=$(btnId);b.onclick=function(){var i=$(inpId);var sh=i.type==='password';i.type=sh?'text':'password';b.textContent=sh?'🙈':'👁';};}
+eye('auEye','auPass');eye('newEye','newPass');
+function authMsg(m){var e=$('auMsg');e.hidden=false;e.textContent=m;$('auErr').hidden=true;}
+
+/* نسيت كلمة السر */
+$('auForgot').onclick=async function(){
+  var email=$('auEmail').value.trim().toLowerCase();
+  if(!email){authErr('اكتب بريدك فوق الأول، وبعدين دوس «نسيت كلمة السر»');return;}
+  $('auErr').hidden=true;$('auForgot').disabled=true;
+  try{
+    var r=await sb.auth.resetPasswordForEmail(email,{redirectTo:location.origin+location.pathname});
+    if(r.error){authErr('حصل خطأ، حاول تاني');}
+    else authMsg('بعتنالك إيميل فيه رابط لتغيير كلمة السر — افتحه من نفس الموبايل (بص في الـ Spam لو مش لاقيه).');
+  }catch(e){authErr('مشكلة في الاتصال، حاول تاني');}
+  $('auForgot').disabled=false;
+};
+
+/* وضع تغيير كلمة السر بعد فتح رابط الإيميل */
+function showRecover(){
+  $('splash').hidden=true;$('authScreen').hidden=false;$('app').hidden=true;
+  $('loginBox').hidden=true;$('recoverBox').hidden=false;$('authToggle').hidden=true;
+  $('auErr').hidden=true;$('auMsg').hidden=true;
+}
+sb.auth.onAuthStateChange(function(event){if(event==='PASSWORD_RECOVERY'){isRecovery=true;showRecover();}});
+$('setNewPass').onclick=async function(){
+  var p=$('newPass').value;if(p.length<6){authErr('كلمة السر لازم 6 حروف على الأقل');return;}
+  $('setNewPass').disabled=true;$('auErr').hidden=true;
+  try{
+    var r=await sb.auth.updateUser({password:p});
+    if(r.error){authErr('تعذّر التغيير — افتح رابط الإيميل من جديد');$('setNewPass').disabled=false;return;}
+    try{history.replaceState(null,'',location.pathname);}catch(e){}
+    if(r.data&&r.data.user){await startApp(r.data.user);}
+    else{$('recoverBox').hidden=true;$('loginBox').hidden=false;$('authToggle').hidden=false;authMsg('تم تغيير كلمة السر ✓ سجّل دخولك دلوقتي.');}
+  }catch(e){authErr('مشكلة في الاتصال، حاول تاني');$('setNewPass').disabled=false;}
+};
+
 async function startApp(user){
   UID=user.id;
   try{await dbLoadAll();}catch(e){}
@@ -1055,6 +1112,7 @@ async function startApp(user){
 }
 (async function init(){
   setAuthMode('login');
+  if(isRecovery){showRecover();return;}
   try{
     var s=await sb.auth.getSession();
     if(s.data.session){await startApp(s.data.session.user);return;}
