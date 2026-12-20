@@ -120,6 +120,13 @@ body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset
 .seg{display:flex;gap:7px;flex-wrap:wrap}
 .seg button{flex:1;min-width:0;background:var(--surface-2);border:1px solid var(--line);color:var(--fg);border-radius:11px;padding:10px 6px;font-size:13px;font-weight:500}
 .seg button.on{background:var(--chip);border-color:var(--accent);color:var(--accent);font-weight:700}
+.foodlist{display:flex;flex-direction:column;gap:6px;max-height:260px;overflow-y:auto;margin-top:2px}
+.fitem{display:flex;justify-content:space-between;align-items:center;gap:10px;background:var(--surface-2);border:1px solid var(--line);border-radius:10px;padding:11px 13px;cursor:pointer;font-size:13.5px;text-align:right}
+.fitem:hover{border-color:var(--accent)}
+.fitem.on{background:var(--chip);border-color:var(--accent)}
+.fitem .fk{color:var(--accent);font-weight:700;white-space:nowrap;font-size:12.5px}
+.fitem.add{color:var(--accent);font-weight:700;justify-content:flex-start}
+.foodlist .empty{padding:10px}
 
 .lrow{display:flex;align-items:center;gap:10px;padding:11px 0;border-top:1px solid var(--line)}
 .lrow:first-of-type{border-top:none}
@@ -413,19 +420,23 @@ canvas{width:100%;height:auto;display:block}
         </div>
       </div>
       <button class="btn ghost" id="scanBtn" style="margin-bottom:14px">📷 امسح باركود المنتج</button>
-      <div class="field"><label>اختر من قائمة الأكل</label><select class="inp" id="foodSelect"></select></div>
-      <div class="row2">
-        <div class="field"><label id="qtyLabel">عدد الحصص</label><input class="inp" id="foodQty" type="number" inputmode="decimal" value="1"></div>
-        <div class="field"><label>السعرات (تلقائي)</label><input class="inp" id="foodKcal" type="number" inputmode="numeric" readonly></div>
-      </div>
-      <div id="customFields" hidden>
-        <div class="row2">
-          <div class="field"><label>اسم الأكل</label><input class="inp" id="customName" placeholder="مثلًا: كشري"></div>
-          <div class="field"><label>سعرات الحصّة الواحدة</label><input class="inp" id="customKcal" type="number" inputmode="numeric"></div>
+      <div class="field"><label>ابحث عن الطعام</label><input class="inp" id="foodSearch" placeholder="🔍 اكتب اسم الأكل..."></div>
+      <div id="foodResults" class="foodlist"></div>
+      <div id="pickBox" hidden>
+        <div class="note" id="pickName" style="margin:12px 0 10px"></div>
+        <div id="customFields" hidden>
+          <div class="row2">
+            <div class="field"><label>اسم الأكل</label><input class="inp" id="customName" placeholder="مثلًا: كشري"></div>
+            <div class="field"><label>سعرات الحصّة الواحدة</label><input class="inp" id="customKcal" type="number" inputmode="numeric"></div>
+          </div>
+          <div class="field"><label>بروتين الحصّة (جم) — اختياري</label><input class="inp" id="customProt" type="number" inputmode="decimal"></div>
         </div>
-        <div class="field"><label>بروتين الحصّة (جم) — اختياري</label><input class="inp" id="customProt" type="number" inputmode="decimal"></div>
+        <div class="row2">
+          <div class="field"><label id="qtyLabel">عدد الحصص</label><input class="inp" id="foodQty" type="number" inputmode="decimal" value="1"></div>
+          <div class="field"><label>السعرات (تلقائي)</label><input class="inp" id="foodKcal" type="number" inputmode="numeric" readonly></div>
+        </div>
+        <button class="btn" id="addFood">أضف للوجبة</button>
       </div>
-      <button class="btn" id="addFood">أضف للوجبة</button>
     </div>
     <div class="card">
       <h3><span class="ic">🥗</span> خطط دايت جاهزة</h3>
@@ -756,30 +767,49 @@ $('saveInbody').onclick=async function(){
   await dbSaveProfile();renderHome();var r=$('p-result');r.hidden=false;r.innerHTML='تم حفظ تقرير InBody ✓';
 };
 
-function fillFoodSelect(){
-  var s=$('foodSelect');var opts='<option value="custom">➕ أكل مخصّص (اكتبه بنفسك)</option>';
-  FOODS.forEach(function(f,i){opts+='<option value="'+i+'">'+f.n+' — '+f.k+' سعرة</option>';});
-  s.innerHTML=opts;s.value='0';s.onchange=updateFoodCalc;$('foodQty').oninput=updateFoodCalc;
-  $('customKcal').oninput=updateFoodCalc;updateFoodCalc();
+var selFood=null;
+function initFoodPicker(){
+  renderFoodResults('');
+  $('foodSearch').oninput=function(){renderFoodResults(this.value);};
+  $('foodQty').oninput=updateFoodCalc;$('customKcal').oninput=updateFoodCalc;
+}
+function renderFoodResults(filter){
+  var q=(filter||'').trim(),el=$('foodResults');
+  var rows='<div class="fitem add" data-i="custom"><span>➕ أكل مخصّص (اكتبه بنفسك)</span></div>';
+  var list=FOODS.map(function(f,i){return {f:f,i:i};});
+  if(q)list=list.filter(function(x){return x.f.n.indexOf(q)>=0;});
+  if(!list.length&&q)rows+='<div class="empty">مفيش نتيجة — تقدر تضيفه كـ «أكل مخصّص».</div>';
+  rows+=list.map(function(x){return '<div class="fitem'+(selFood===x.i?' on':'')+'" data-i="'+x.i+'"><span>'+x.f.n+'</span><span class="fk">'+x.f.k+' سعرة · '+x.f.p+'ج بروتين</span></div>';}).join('');
+  el.innerHTML=rows;
+  el.querySelectorAll('.fitem').forEach(function(b){b.onclick=function(){
+    var v=b.dataset.i;setSelFood(v==='custom'?'custom':+v);};});
+}
+function setSelFood(v){
+  selFood=v;var custom=(v==='custom');
+  $('pickBox').hidden=false;$('customFields').hidden=!custom;$('foodKcal').readOnly=!custom;
+  $('pickName').innerHTML=custom?'➕ أكل مخصّص — اكتب اسمه وسعراته تحت':('اخترت: <b>'+FOODS[v].n+'</b> — '+FOODS[v].k+' سعرة للحصة');
+  $('foodQty').value='1';renderFoodResults($('foodSearch').value);updateFoodCalc();
+  if(custom)setTimeout(function(){try{$('customName').focus();}catch(e){}},50);
 }
 function updateFoodCalc(){
-  var v=$('foodSelect').value,qty=+$('foodQty').value||0,custom=v==='custom';
-  $('customFields').hidden=!custom;$('foodKcal').readOnly=!custom;
+  if(selFood===null)return;var qty=+$('foodQty').value||0,custom=(selFood==='custom');
   if(custom){var ck=+$('customKcal').value||0;$('foodKcal').value=ck?Math.round(ck*qty):'';}
-  else $('foodKcal').value=Math.round(FOODS[v].k*qty);
+  else $('foodKcal').value=Math.round(FOODS[selFood].k*qty);
 }
 var addMealSel='breakfast';
 $('addFood').onclick=async function(){
-  var v=$('foodSelect').value,qty=+$('foodQty').value||1,item;
-  if(v==='custom'){var nm=$('customName').value.trim(),ck=+$('customKcal').value||0;
+  if(selFood===null){toast('اختر طعام الأول',1500);return;}
+  var qty=+$('foodQty').value||1,item;
+  if(selFood==='custom'){var nm=$('customName').value.trim(),ck=+$('customKcal').value||0;
     if(!nm||!ck){toast('اكتب اسم الأكل وسعراته',1500);return;}
     item={name:nm,kcal:Math.round(ck*qty),prot:(+$('customProt').value||0)*qty,q:qty,meal:addMealSel};
-  }else{var f=FOODS[v];item={name:f.n,kcal:Math.round(f.k*qty),prot:f.p*qty,q:qty,meal:addMealSel};}
+  }else{var f=FOODS[selFood];item={name:f.n,kcal:Math.round(f.k*qty),prot:f.p*qty,q:qty,meal:addMealSel};}
   var d=foodDay();
   var id=await dbAddFood(item,d);if(id===null)return;
   (S.foodLog[d]=S.foodLog[d]||[]).push(Object.assign({_id:id},item));
   $('customName').value='';$('customKcal').value='';$('customProt').value='';$('foodQty').value='1';
-  updateFoodCalc();renderFood();renderHome();
+  $('foodSearch').value='';selFood=null;$('pickBox').hidden=true;renderFoodResults('');
+  renderFood();renderHome();
 };
 var viewDay=null;
 function foodDay(){return viewDay||today();}
@@ -1227,7 +1257,7 @@ async function startApp(user){
   segInit('addMeal',addMealSel,function(v){addMealSel=v;});
   $('dayPrev').onclick=function(){shiftDay(-1);};
   $('dayNext').onclick=function(){if(foodDay()!==today())shiftDay(1);};
-  fillProfile();fillFoodSelect();renderDayTabs();renderDayPlan();
+  fillProfile();initFoodPicker();renderDayTabs();renderDayPlan();
   setupGymMode();renderHomeTabs();renderHomePlan();renderDiets();renderRecipes();renderCoach();
   renderFood();renderWalk();renderProg();renderWater();renderHome();renderLeaderboard();
   $('authScreen').hidden=true;$('app').hidden=false;$('splash').hidden=true;
