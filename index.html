@@ -490,10 +490,13 @@ canvas{width:100%;height:auto;display:block}
       <div class="tile"><div class="lbl">🚶 عدد الخطوات</div><div class="val" id="wk-steps">0</div></div>
     </div>
     <div class="card">
-      <h3><span class="ic">👟</span> عدّاد الخطوات التلقائي</h3>
-      <p class="sub" style="margin:0 0 6px">يعدّ خطواتك وأنت ماشي والتطبيق مفتوح (بحسّاس حركة الموبايل).</p>
-      <div style="text-align:center;margin:10px 0 14px"><div style="font-family:var(--font-head);font-size:42px;font-weight:800;color:var(--accent)" id="liveSteps">0</div><div class="sub">خطوة في الجلسة دي</div></div>
-      <button class="btn" id="pedoBtn">▶ ابدأ العدّ</button>
+      <h3><span class="ic">👟</span> تتبّع المشي التلقائي</h3>
+      <p class="sub" style="margin:0 0 6px">شغّل التتبّع وحطّ الموبايل في جيبك — بيعدّ خطواتك ومسافتك تلقائيًا، وبيحفظ لوحده كل شوية.</p>
+      <div class="ringwrap" style="justify-content:center;gap:28px;margin:12px 0 14px">
+        <div style="text-align:center"><div style="font-family:var(--font-head);font-size:38px;font-weight:800;color:var(--accent)" id="liveSteps">0</div><div class="sub">خطوة</div></div>
+        <div style="text-align:center"><div style="font-family:var(--font-head);font-size:38px;font-weight:800" id="liveDist">0.00</div><div class="sub">كم (GPS)</div></div>
+      </div>
+      <button class="btn" id="pedoBtn">▶ ابدأ التتبّع التلقائي</button>
       <div class="note" id="pedoNote" style="margin-top:10px" hidden></div>
     </div>
     <div class="card">
@@ -1148,34 +1151,49 @@ $('lbJoinBtn').onclick=async function(){
 };
 
 /* ===== عدّاد خطوات بحسّاس الحركة ===== */
-var pedoOn=false,pedoCount=0,pedoHandler=null;
+var pedoOn=false,pedoCount=0,pedoHandler=null,geoId=null,wakeLock=null,pedoSaveTimer=null,pedoBase=0,gpsDist=0,lastPos=null,motionSeen=false;
+function haversine(a,b){var R=6371000,dLat=(b.lat-a.lat)*Math.PI/180,dLon=(b.lon-a.lon)*Math.PI/180,la1=a.lat*Math.PI/180,la2=b.lat*Math.PI/180;
+  var x=Math.sin(dLat/2)*Math.sin(dLat/2)+Math.cos(la1)*Math.cos(la2)*Math.sin(dLon/2)*Math.sin(dLon/2);return 2*R*Math.asin(Math.sqrt(x));}
+async function reqWakeLock(){try{if('wakeLock' in navigator)wakeLock=await navigator.wakeLock.request('screen');}catch(e){}}
+async function savePedo(){var d=today(),nc=pedoBase+pedoCount,ex=S.steps[d]?S.steps[d]._id:null;
+  var id=await dbUpsertDay('steps',d,{count:nc},ex);if(id!==null){S.steps[d]={_id:id,count:nc};renderWalk();renderHome();}}
+function pedoVis(){if(pedoOn&&document.visibilityState==='visible')reqWakeLock();}
 async function startPedo(){
-  if(typeof DeviceMotionEvent==='undefined'){$('pedoNote').hidden=false;$('pedoNote').textContent='حسّاس الحركة مش متاح على الجهاز ده — استخدم الإدخال اليدوي.';return;}
-  if(DeviceMotionEvent.requestPermission){
-    try{var perm=await DeviceMotionEvent.requestPermission();if(perm!=='granted'){$('pedoNote').hidden=false;$('pedoNote').textContent='لازم تسمح بالوصول لحسّاس الحركة.';return;}}catch(e){}
+  pedoCount=0;gpsDist=0;lastPos=null;motionSeen=false;pedoBase=stepsOf(today());
+  $('liveSteps').textContent='0';$('liveDist').textContent='0.00';
+  pedoOn=true;$('pedoBtn').textContent='⏹ إيقاف';$('pedoNote').hidden=false;
+  if(typeof DeviceMotionEvent!=='undefined'){
+    if(DeviceMotionEvent.requestPermission){try{await DeviceMotionEvent.requestPermission();}catch(e){}}
+    var lastPeak=0;
+    pedoHandler=function(ev){var a=ev.accelerationIncludingGravity||ev.acceleration;if(!a)return;motionSeen=true;
+      var mag=Math.sqrt((a.x||0)*(a.x||0)+(a.y||0)*(a.y||0)+(a.z||0)*(a.z||0)),now=Date.now();
+      if(mag>12&&now-lastPeak>300){pedoCount++;lastPeak=now;$('liveSteps').textContent=pedoCount;}};
+    window.addEventListener('devicemotion',pedoHandler);
   }
-  pedoCount=0;$('liveSteps').textContent='0';pedoOn=true;$('pedoBtn').textContent='⏹ إيقاف وحفظ';
-  var lastPeak=0;
-  pedoHandler=function(ev){
-    var a=ev.accelerationIncludingGravity||ev.acceleration;if(!a)return;
-    var mag=Math.sqrt((a.x||0)*(a.x||0)+(a.y||0)*(a.y||0)+(a.z||0)*(a.z||0));
-    var now=Date.now();
-    if(mag>12&&now-lastPeak>300){pedoCount++;lastPeak=now;$('liveSteps').textContent=pedoCount;}
-  };
-  window.addEventListener('devicemotion',pedoHandler);
-  $('pedoNote').hidden=false;$('pedoNote').textContent='العدّ شغّال — حُطّ الموبايل في جيبك وامشي، واضغط إيقاف لحفظ الخطوات.';
+  if(navigator.geolocation){
+    geoId=navigator.geolocation.watchPosition(function(p){
+      var c=p.coords,cur={lat:c.latitude,lon:c.longitude};
+      if(lastPos&&c.accuracy<35){var dd=haversine(lastPos,cur);
+        if(dd>1&&dd<40){gpsDist+=dd;$('liveDist').textContent=(gpsDist/1000).toFixed(2);
+          if(!motionSeen){pedoCount=Math.round(gpsDist/0.72);$('liveSteps').textContent=pedoCount;}}}
+      lastPos=cur;
+    },function(){$('pedoNote').textContent='⚠️ تعذّر الوصول للموقع — العدّ شغّال بحسّاس الحركة بس. فعّل الـ GPS واسمح بالموقع عشان المسافة تتحسب.';},
+    {enableHighAccuracy:true,maximumAge:2000,timeout:12000});
+  }
+  await reqWakeLock();
+  document.addEventListener('visibilitychange',pedoVis);
+  pedoSaveTimer=setInterval(function(){if(pedoCount>0)savePedo();},20000);
+  $('pedoNote').textContent='التتبّع شغّال ✓ حطّ الموبايل في جيبك وامشي — بيحفظ تلقائيًا كل شوية. (لازم التطبيق يفضل مفتوح والشاشة شغّالة)';
 }
 async function stopPedo(){
-  pedoOn=false;$('pedoBtn').textContent='▶ ابدأ العدّ';
+  pedoOn=false;$('pedoBtn').textContent='▶ ابدأ التتبّع التلقائي';
   if(pedoHandler){window.removeEventListener('devicemotion',pedoHandler);pedoHandler=null;}
-  if(pedoCount>0){
-    var d=today(),base=stepsOf(d),nc=base+pedoCount;
-    var ex=S.steps[d]?S.steps[d]._id:null;
-    var id=await dbUpsertDay('steps',d,{count:nc},ex);
-    if(id!==null){S.steps[d]={_id:id,count:nc};renderWalk();renderHome();}
-    $('pedoNote').textContent='اتسجّل '+pedoCount+' خطوة ✓ (إجمالي اليوم '+nc+').';
-  }
-  pedoCount=0;$('liveSteps').textContent='0';
+  if(geoId!=null&&navigator.geolocation){navigator.geolocation.clearWatch(geoId);geoId=null;}
+  if(pedoSaveTimer){clearInterval(pedoSaveTimer);pedoSaveTimer=null;}
+  document.removeEventListener('visibilitychange',pedoVis);
+  try{if(wakeLock){wakeLock.release();wakeLock=null;}}catch(e){}
+  if(pedoCount>0){await savePedo();$('pedoNote').textContent='اتسجّل '+pedoCount+' خطوة ✓ (إجمالي اليوم '+(pedoBase+pedoCount)+') · مسافة '+(gpsDist/1000).toFixed(2)+' كم.';}
+  else $('pedoNote').textContent='مفيش خطوات اتسجّلت.';
 }
 $('pedoBtn').onclick=function(){pedoOn?stopPedo():startPedo();};
 
